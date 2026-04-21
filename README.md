@@ -1,81 +1,88 @@
 # traffic-control
 
-`trafficcontrol` is a small Rust FIFO scheduler for wrapping benchmark commands
-on a shared machine.
+`trafficcontrol` is a small Rust CLI for FIFO scheduling of local commands on a
+shared machine. It is useful for benchmarking or running jobs that should only
+start when a limited number of slots are free.
 
-Build a release binary:
+By default, queue state is grouped by `CUDA_VISIBLE_DEVICES`, so jobs targeting
+different device sets do not block each other.
+
+## Features
+
+- FIFO queueing across local processes
+- Configurable concurrent slots per resource bucket
+- Runtime timeout after a job starts
+- Optional proxy install mode for wrapping an existing executable
+
+## Build
 
 ```bash
+cargo build
 cargo build --release
-./target/release/trafficcontrol --slots 1 -- python foo.py --arg bar
 ```
 
-Usage:
+## Usage
+
+Run a command through the scheduler:
 
 ```bash
 cargo run -- --slots 1 -- python foo.py --arg bar
 ```
 
-By default, child runtime is capped at 90 seconds after slot admission.
-By default, queue contention is scoped by the current value of `CUDA_VISIBLE_DEVICES`.
-
-Runtime timeout after slot admission:
+Run the release binary directly:
 
 ```bash
-./target/release/trafficcontrol --slots 1 --timeout 3600 -- python foo.py --arg bar
+./target/release/trafficcontrol --slots 2 --timeout 3600 -- python bench.py
 ```
 
-Use a different environment variable to define the resource bucket:
+Use a different environment variable to define the queue bucket:
 
 ```bash
-MY_RESOURCE=alpha ./target/release/trafficcontrol --resource-env MY_RESOURCE --slots 1 -- python foo.py
+MY_RESOURCE=alpha ./target/release/trafficcontrol \
+  --resource-env MY_RESOURCE \
+  --slots 1 \
+  -- python foo.py
 ```
 
-Install a proxy wrapper for a program:
+Show CLI help:
 
 ```bash
-cargo run -- install-proxy /path/to/venv/bin/python
-TRAFFIC_CONTROL_ENABLED=1 /path/to/venv/bin/python train.py
+cargo run -- --help
 ```
 
-Install globally:
+## Install
+
+Install globally with the provided `Makefile`:
 
 ```bash
-sudo make install
-trafficcontrol --slots 1 -- python foo.py --arg bar
+make install
 ```
 
-If you want a different prefix, override `PREFIX`:
+Install under a custom prefix:
 
 ```bash
 make install PREFIX="$HOME/.local"
 ```
 
-Remote SSH usage:
+## Proxy Mode
+
+You can install a wrapper around an existing executable:
 
 ```bash
-ssh dgx 'cd /path/to/repo && ./trafficcontrol --slots 1 -- python foo.py'
+trafficcontrol install-proxy /path/to/venv/bin/python
+TRAFFIC_CONTROL_ENABLED=1 /path/to/venv/bin/python train.py
 ```
 
-Behavior:
+When `TRAFFIC_CONTROL_ENABLED` is not set to `1`, the wrapped program runs
+normally without entering the queue.
 
-- every invocation joins a shared queue in `/tmp/trafficcontrol` by default
-- queue state is namespaced by a hashed resource key derived from `--resource-env` and that variable's current value
-- by default, `--resource-env` is `CUDA_VISIBLE_DEVICES`; an unset or empty value is still valid and gets its own bucket
-- jobs with different resource values do not wait on each other, even under the same `--state-dir`
-- queue admission is FIFO and fair
-- with `--slots N`, only the first `N` waiting jobs may start when slots are free
-- while waiting in the queue, `trafficcontrol` prints a status message to `stderr` every 30 seconds
-- `--timeout SECONDS` only applies after the child starts running; queue wait time does not count
-- if `--timeout` is omitted, the default child runtime limit is 90 seconds
-- `install-proxy` renames the target program to `*.trafficcontrol-real` and installs a wrapper in its place
-- the proxy only routes through `trafficcontrol` when `TRAFFIC_CONTROL_ENABLED=1`; otherwise it executes the original program directly
-- re-entered invocations bypass queueing entirely once a command is already running under `trafficcontrol`
-- timed out children are sent `SIGTERM`, then `SIGKILL` after a short grace period if needed
-- timed out wrappers exit with code `124` and record the job as `timed_out`
-- crashed wrappers are reaped with PID-based stale slot detection
+## Defaults
 
-Exposed environment variables to the child command:
+- State directory: `/tmp/trafficcontrol`
+- Resource grouping variable: `CUDA_VISIBLE_DEVICES`
+- Runtime timeout after slot admission: `90` seconds
+
+The child process also receives these environment variables:
 
 - `TRAFFICCONTROL_SLOT`
 - `TRAFFICCONTROL_JOB_ID`
